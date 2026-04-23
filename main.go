@@ -11,7 +11,8 @@ func main() {
 	port := flag.Int("port", 8080, "port to listen on")
 	flag.Parse()
 
-	mux := newRouter()
+	store := NewRouteStore()
+	mux := newRouter(store)
 
 	addr := fmt.Sprintf(":%d", *port)
 	log.Printf("listening on %s", addr)
