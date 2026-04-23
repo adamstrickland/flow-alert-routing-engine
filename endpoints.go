@@ -12,7 +12,7 @@ func newRouter(routeStore *RouteStore, alertStore *AlertStore, matchFn MatchFunc
 	mux.HandleFunc("GET /alerts/{id}", handleGetAlert(alertStore))
 	mux.HandleFunc("GET /alerts", notImplemented)
 	mux.HandleFunc("GET /stats", notImplemented)
-	mux.HandleFunc("POST /test", notImplemented)
+	mux.HandleFunc("POST /test", handleTestAlert(routeStore, matchFn))
 	mux.HandleFunc("POST /reset", notImplemented)
 
 	return mux

@@ -405,9 +405,97 @@ func TestGetStats(t *testing.T) {
 	assertNotImplemented(t, rr)
 }
 
-func TestPostTest(t *testing.T) {
-	rr := makeRequest(t, testRouter(), http.MethodPost, "/test")
-	assertNotImplemented(t, rr)
+func TestTestAlert_Matched(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	routeStore.Put(sampleRoute("route-1"))
+
+	matchFn := func(alert Alert, routes []Route) MatchResult {
+		return MatchResult{
+			RoutedTo: &RoutedTarget{
+				RouteID: "route-1",
+				Target:  routes[0].Target,
+			},
+			Suppressed:    false,
+			MatchedRoutes: []string{"route-1"},
+			EvaluationDetails: EvaluationDetails{
+				TotalRoutesEvaluated: 1,
+				RoutesMatched:        1,
+				RoutesNotMatched:     0,
+				SuppressionApplied:   false,
+			},
+		}
+	}
+
+	mux := newRouter(routeStore, alertStore, matchFn)
+	body := Alert{
+		ID: "alert-1", Severity: "critical", Service: "payment-api",
+		Group: "backend", Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, mux, "POST", "/test", body)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+
+	var resp alertResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.AlertID != "alert-1" {
+		t.Fatalf("expected alert_id alert-1, got %s", resp.AlertID)
+	}
+	if resp.RoutedTo == nil || resp.RoutedTo.RouteID != "route-1" {
+		t.Fatal("expected routed_to route-1")
+	}
+	if resp.Suppressed {
+		t.Fatal("expected suppressed false")
+	}
+}
+
+func TestTestAlert_NotStored(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+
+	matchFn := func(alert Alert, routes []Route) MatchResult {
+		return MatchResult{
+			RoutedTo:      nil,
+			Suppressed:    false,
+			MatchedRoutes: []string{},
+			EvaluationDetails: EvaluationDetails{
+				TotalRoutesEvaluated: 0,
+				RoutesMatched:        0,
+				RoutesNotMatched:     0,
+				SuppressionApplied:   false,
+			},
+		}
+	}
+
+	mux := newRouter(routeStore, alertStore, matchFn)
+	body := Alert{
+		ID: "alert-1", Severity: "critical", Service: "payment-api",
+		Group: "backend", Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, mux, "POST", "/test", body)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+
+	// Verify alert was NOT stored
+	_, found := alertStore.Get("alert-1")
+	if found {
+		t.Fatal("expected alert NOT to be stored, but it was")
+	}
+}
+
+func TestTestAlert_InvalidJSON(t *testing.T) {
+	mux := testRouter()
+	req := httptest.NewRequest("POST", "/test", strings.NewReader("{bad json"))
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
 }
 
 func TestPostReset(t *testing.T) {

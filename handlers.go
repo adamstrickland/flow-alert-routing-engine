@@ -90,6 +90,30 @@ func handleCreateAlert(alertStore *AlertStore, routeStore *RouteStore, matchFn M
 	}
 }
 
+func handleTestAlert(routeStore *RouteStore, matchFn MatchFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var alert Alert
+		if err := json.NewDecoder(r.Body).Decode(&alert); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(errorResponse{Error: "invalid JSON"})
+			return
+		}
+
+		result := matchFn(alert, routeStore.List())
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(alertResponse{
+			AlertID:           alert.ID,
+			RoutedTo:          result.RoutedTo,
+			Suppressed:        result.Suppressed,
+			SuppressionReason: result.SuppressionReason,
+			MatchedRoutes:     result.MatchedRoutes,
+			EvaluationDetails: result.EvaluationDetails,
+		})
+	}
+}
+
 func handleGetAlert(alertStore *AlertStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
