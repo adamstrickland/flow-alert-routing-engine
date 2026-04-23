@@ -13,7 +13,7 @@ func main() {
 
 	routeStore := NewRouteStore()
 	alertStore := NewAlertStore()
-	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	mux := newRouter(routeStore, alertStore, newMatchFunc(alertStore))
 
 	addr := fmt.Sprintf(":%d", *port)
 	log.Printf("listening on %s", addr)
