@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -192,14 +193,206 @@ func TestDeleteRoute_NotFound(t *testing.T) {
 
 // --- Non-route endpoints (still 501) ---
 
-func TestPostAlerts(t *testing.T) {
-	rr := makeRequest(t, testRouter(), http.MethodPost, "/alerts")
-	assertNotImplemented(t, rr)
+func TestCreateAlert_Matched(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	routeStore.Put(sampleRoute("route-1"))
+
+	matchFn := func(alert Alert, routes []Route) MatchResult {
+		return MatchResult{
+			RoutedTo: &RoutedTarget{
+				RouteID: "route-1",
+				Target:  routes[0].Target,
+			},
+			Suppressed:    false,
+			MatchedRoutes: []string{"route-1", "route-3"},
+			EvaluationDetails: EvaluationDetails{
+				TotalRoutesEvaluated: 5,
+				RoutesMatched:        2,
+				RoutesNotMatched:     3,
+				SuppressionApplied:   false,
+			},
+		}
+	}
+
+	mux := newRouter(routeStore, alertStore, matchFn)
+	body := Alert{
+		ID: "alert-1", Severity: "critical", Service: "payment-api",
+		Group: "backend", Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, mux, "POST", "/alerts", body)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+
+	var resp alertResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.AlertID != "alert-1" {
+		t.Fatalf("expected alert_id alert-1, got %s", resp.AlertID)
+	}
+	if resp.RoutedTo == nil || resp.RoutedTo.RouteID != "route-1" {
+		t.Fatal("expected routed_to route-1")
+	}
+	if resp.Suppressed {
+		t.Fatal("expected suppressed false")
+	}
+	if len(resp.MatchedRoutes) != 2 {
+		t.Fatalf("expected 2 matched routes, got %d", len(resp.MatchedRoutes))
+	}
 }
 
-func TestGetAlert(t *testing.T) {
-	rr := makeRequest(t, testRouter(), http.MethodGet, "/alerts/456")
-	assertNotImplemented(t, rr)
+func TestCreateAlert_Suppressed(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+
+	matchFn := func(alert Alert, routes []Route) MatchResult {
+		return MatchResult{
+			RoutedTo: &RoutedTarget{
+				RouteID: "route-1",
+				Target:  Target{Type: "slack", Channel: "#backend-oncall"},
+			},
+			Suppressed:        true,
+			SuppressionReason: "Alert for service 'payment-api' on route 'route-1' suppressed until 2026-03-25T14:35:00Z",
+			MatchedRoutes:     []string{"route-1"},
+			EvaluationDetails: EvaluationDetails{
+				TotalRoutesEvaluated: 5,
+				RoutesMatched:        1,
+				RoutesNotMatched:     4,
+				SuppressionApplied:   true,
+			},
+		}
+	}
+
+	mux := newRouter(routeStore, alertStore, matchFn)
+	body := Alert{
+		ID: "alert-1", Severity: "critical", Service: "payment-api",
+		Group: "backend", Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, mux, "POST", "/alerts", body)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+
+	var resp alertResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if !resp.Suppressed {
+		t.Fatal("expected suppressed true")
+	}
+	if resp.SuppressionReason == "" {
+		t.Fatal("expected suppression_reason to be set")
+	}
+	if !resp.EvaluationDetails.SuppressionApplied {
+		t.Fatal("expected suppression_applied true")
+	}
+}
+
+func TestCreateAlert_Unrouted(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+
+	matchFn := func(alert Alert, routes []Route) MatchResult {
+		return MatchResult{
+			RoutedTo:      nil,
+			Suppressed:    false,
+			MatchedRoutes: []string{},
+			EvaluationDetails: EvaluationDetails{
+				TotalRoutesEvaluated: 5,
+				RoutesMatched:        0,
+				RoutesNotMatched:     5,
+				SuppressionApplied:   false,
+			},
+		}
+	}
+
+	mux := newRouter(routeStore, alertStore, matchFn)
+	body := Alert{
+		ID: "alert-1", Severity: "critical", Service: "payment-api",
+		Group: "backend", Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, mux, "POST", "/alerts", body)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+
+	var resp alertResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.RoutedTo != nil {
+		t.Fatal("expected routed_to nil")
+	}
+	if resp.Suppressed {
+		t.Fatal("expected suppressed false")
+	}
+	if len(resp.MatchedRoutes) != 0 {
+		t.Fatalf("expected 0 matched routes, got %d", len(resp.MatchedRoutes))
+	}
+}
+
+func TestCreateAlert_InvalidJSON(t *testing.T) {
+	mux := testRouter()
+	req := httptest.NewRequest("POST", "/alerts", strings.NewReader("{bad json"))
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+}
+
+func TestGetAlert_Found(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+
+	matchFn := func(alert Alert, routes []Route) MatchResult {
+		return MatchResult{
+			RoutedTo:      nil,
+			Suppressed:    false,
+			MatchedRoutes: []string{},
+			EvaluationDetails: EvaluationDetails{
+				TotalRoutesEvaluated: 0,
+				RoutesMatched:        0,
+				RoutesNotMatched:     0,
+				SuppressionApplied:   false,
+			},
+		}
+	}
+
+	mux := newRouter(routeStore, alertStore, matchFn)
+
+	body := Alert{
+		ID: "alert-1", Severity: "critical", Service: "payment-api",
+		Group: "backend", Timestamp: "2026-03-25T14:30:00Z",
+	}
+	makeRequestWithBody(t, mux, "POST", "/alerts", body)
+
+	rr := makeRequest(t, mux, "GET", "/alerts/alert-1")
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+
+	var resp alertResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.AlertID != "alert-1" {
+		t.Fatalf("expected alert_id alert-1, got %s", resp.AlertID)
+	}
+}
+
+func TestGetAlert_NotFound(t *testing.T) {
+	mux := testRouter()
+	rr := makeRequest(t, mux, "GET", "/alerts/nonexistent")
+
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", rr.Code)
+	}
+
+	var resp errorResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Error != "alert not found" {
+		t.Fatalf("expected 'alert not found', got %s", resp.Error)
+	}
 }
 
 func TestGetAlerts(t *testing.T) {

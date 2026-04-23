@@ -23,6 +23,15 @@ type deleteRouteResponse struct {
 	Deleted bool   `json:"deleted"`
 }
 
+type alertResponse struct {
+	AlertID           string            `json:"alert_id"`
+	RoutedTo          *RoutedTarget     `json:"routed_to"`
+	Suppressed        bool              `json:"suppressed"`
+	SuppressionReason string            `json:"suppression_reason,omitempty"`
+	MatchedRoutes     []string          `json:"matched_routes"`
+	EvaluationDetails EvaluationDetails `json:"evaluation_details"`
+}
+
 func notImplemented(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotImplemented)
@@ -52,6 +61,55 @@ func handleListRoutes(store *RouteStore) http.HandlerFunc {
 		routes := store.List()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(listRoutesResponse{Routes: routes})
+	}
+}
+
+func handleCreateAlert(alertStore *AlertStore, routeStore *RouteStore, matchFn MatchFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var alert Alert
+		if err := json.NewDecoder(r.Body).Decode(&alert); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(errorResponse{Error: "invalid JSON"})
+			return
+		}
+
+		result := matchFn(alert, routeStore.List())
+
+		alertStore.Put(AlertRecord{Alert: alert, MatchResult: result})
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(alertResponse{
+			AlertID:           alert.ID,
+			RoutedTo:          result.RoutedTo,
+			Suppressed:        result.Suppressed,
+			SuppressionReason: result.SuppressionReason,
+			MatchedRoutes:     result.MatchedRoutes,
+			EvaluationDetails: result.EvaluationDetails,
+		})
+	}
+}
+
+func handleGetAlert(alertStore *AlertStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		rec, ok := alertStore.Get(id)
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(errorResponse{Error: "alert not found"})
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(alertResponse{
+			AlertID:           rec.Alert.ID,
+			RoutedTo:          rec.MatchResult.RoutedTo,
+			Suppressed:        rec.MatchResult.Suppressed,
+			SuppressionReason: rec.MatchResult.SuppressionReason,
+			MatchedRoutes:     rec.MatchResult.MatchedRoutes,
+			EvaluationDetails: rec.MatchResult.EvaluationDetails,
+		})
 	}
 }
 
