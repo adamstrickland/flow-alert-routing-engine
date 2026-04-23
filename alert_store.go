@@ -23,6 +23,13 @@ func (s *AlertStore) Put(rec AlertRecord) {
 	s.alerts[rec.Alert.ID] = rec
 }
 
+// Reset removes all alert records.
+func (s *AlertStore) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alerts = make(map[string]AlertRecord)
+}
+
 // Get retrieves an alert record by ID.
 func (s *AlertStore) Get(id string) (AlertRecord, bool) {
 	s.mu.RLock()

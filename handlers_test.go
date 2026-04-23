@@ -787,6 +787,30 @@ func TestTestAlert_InvalidJSON(t *testing.T) {
 }
 
 func TestPostReset(t *testing.T) {
-	rr := makeRequest(t, testRouter(), http.MethodPost, "/reset")
-	assertNotImplemented(t, rr)
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+
+	routeStore.Put(sampleRoute("r1"))
+	alertStore.Put(AlertRecord{Alert: Alert{ID: "a1", Severity: "critical", Service: "web"}})
+
+	rr := makeRequest(t, mux, http.MethodPost, "/reset")
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp resetResponse
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.Status != "ok" {
+		t.Errorf("expected status 'ok', got %q", resp.Status)
+	}
+
+	if routes := routeStore.List(); len(routes) != 0 {
+		t.Errorf("expected 0 routes after reset, got %d", len(routes))
+	}
+	if alerts := alertStore.List(); len(alerts) != 0 {
+		t.Errorf("expected 0 alerts after reset, got %d", len(alerts))
+	}
 }

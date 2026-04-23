@@ -242,6 +242,19 @@ func handleGetStats(alertStore *AlertStore) http.HandlerFunc {
 	}
 }
 
+type resetResponse struct {
+	Status string `json:"status"`
+}
+
+func handleReset(routeStore *RouteStore, alertStore *AlertStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		routeStore.Reset()
+		alertStore.Reset()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resetResponse{Status: "ok"})
+	}
+}
+
 func handleDeleteRoute(store *RouteStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")

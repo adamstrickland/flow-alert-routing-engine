@@ -32,6 +32,13 @@ func (s *RouteStore) List() []Route {
 	return out
 }
 
+// Reset removes all routes.
+func (s *RouteStore) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routes = make(map[string]Route)
+}
+
 // Delete removes a route by ID. Returns true if the route existed.
 func (s *RouteStore) Delete(id string) bool {
 	s.mu.Lock()
