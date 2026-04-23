@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -53,6 +56,38 @@ type statsResponse struct {
 	ByService            map[string]int             `json:"by_service"`
 }
 
+func writeError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(errorResponse{Error: msg})
+}
+
+func decodeJSON(r io.Reader, v any) string {
+	if err := json.NewDecoder(r).Decode(v); err != nil {
+		var ute *json.UnmarshalTypeError
+		if errors.As(err, &ute) {
+			return fmt.Sprintf("%s must be %s", ute.Field, friendlyType(ute.Type.Kind().String()))
+		}
+		return "invalid JSON"
+	}
+	return ""
+}
+
+func friendlyType(kind string) string {
+	switch kind {
+	case "int", "int8", "int16", "int32", "int64":
+		return "an integer"
+	case "float32", "float64":
+		return "a number"
+	case "string":
+		return "a string"
+	case "bool":
+		return "a boolean"
+	default:
+		return kind
+	}
+}
+
 func notImplemented(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotImplemented)
@@ -62,10 +97,12 @@ func notImplemented(w http.ResponseWriter, r *http.Request) {
 func handleCreateRoute(store *RouteStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var route Route
-		if err := json.NewDecoder(r.Body).Decode(&route); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(errorResponse{Error: "invalid JSON"})
+		if errMsg := decodeJSON(r.Body, &route); errMsg != "" {
+			writeError(w, http.StatusBadRequest, errMsg)
+			return
+		}
+		if errMsg := validateRoute(route); errMsg != "" {
+			writeError(w, http.StatusBadRequest, errMsg)
 			return
 		}
 
@@ -88,10 +125,12 @@ func handleListRoutes(store *RouteStore) http.HandlerFunc {
 func handleCreateAlert(alertStore *AlertStore, routeStore *RouteStore, matchFn MatchFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var alert Alert
-		if err := json.NewDecoder(r.Body).Decode(&alert); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(errorResponse{Error: "invalid JSON"})
+		if errMsg := decodeJSON(r.Body, &alert); errMsg != "" {
+			writeError(w, http.StatusBadRequest, errMsg)
+			return
+		}
+		if errMsg := validateAlert(alert); errMsg != "" {
+			writeError(w, http.StatusBadRequest, errMsg)
 			return
 		}
 
@@ -114,10 +153,12 @@ func handleCreateAlert(alertStore *AlertStore, routeStore *RouteStore, matchFn M
 func handleTestAlert(routeStore *RouteStore, matchFn MatchFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var alert Alert
-		if err := json.NewDecoder(r.Body).Decode(&alert); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(errorResponse{Error: "invalid JSON"})
+		if errMsg := decodeJSON(r.Body, &alert); errMsg != "" {
+			writeError(w, http.StatusBadRequest, errMsg)
+			return
+		}
+		if errMsg := validateAlert(alert); errMsg != "" {
+			writeError(w, http.StatusBadRequest, errMsg)
 			return
 		}
 

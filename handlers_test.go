@@ -786,6 +786,155 @@ func TestTestAlert_InvalidJSON(t *testing.T) {
 	}
 }
 
+// --- Validation integration tests ---
+
+func TestPostRoutes_ValidationMissingID(t *testing.T) {
+	router := testRouter()
+	route := Route{
+		Target:   Target{Type: "slack", Channel: "#oncall"},
+		Priority: 10,
+	}
+	rr := makeRequestWithBody(t, router, http.MethodPost, "/routes", route)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "id is required" {
+		t.Errorf("expected error 'id is required', got %q", body.Error)
+	}
+}
+
+func TestPostRoutes_ValidationInvalidTargetType(t *testing.T) {
+	router := testRouter()
+	route := Route{
+		ID:       "route-1",
+		Target:   Target{Type: "sms"},
+		Priority: 10,
+	}
+	rr := makeRequestWithBody(t, router, http.MethodPost, "/routes", route)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "target.type must be one of: slack, email, pagerduty, webhook" {
+		t.Errorf("unexpected error: %q", body.Error)
+	}
+}
+
+func TestPostRoutes_ValidationPriorityNotInteger(t *testing.T) {
+	router := testRouter()
+	req := httptest.NewRequest("POST", "/routes", strings.NewReader(`{"id":"r1","target":{"type":"slack","channel":"#c"},"priority":"high"}`))
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "priority must be an integer" {
+		t.Errorf("expected 'priority must be an integer', got %q", body.Error)
+	}
+}
+
+func TestPostRoutes_ValidationNegativeSuppression(t *testing.T) {
+	router := testRouter()
+	route := Route{
+		ID:                       "route-1",
+		Target:                   Target{Type: "slack", Channel: "#oncall"},
+		Priority:                 10,
+		SuppressionWindowSeconds: -5,
+	}
+	rr := makeRequestWithBody(t, router, http.MethodPost, "/routes", route)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "suppression_window_seconds must not be negative" {
+		t.Errorf("unexpected error: %q", body.Error)
+	}
+}
+
+func TestPostAlerts_ValidationMissingSeverity(t *testing.T) {
+	router := testRouter()
+	alert := Alert{
+		ID:        "a1",
+		Service:   "api",
+		Group:     "backend",
+		Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, router, http.MethodPost, "/alerts", alert)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "severity is required" {
+		t.Errorf("expected 'severity is required', got %q", body.Error)
+	}
+}
+
+func TestPostAlerts_ValidationInvalidSeverity(t *testing.T) {
+	router := testRouter()
+	alert := Alert{
+		ID:        "a1",
+		Severity:  "debug",
+		Service:   "api",
+		Group:     "backend",
+		Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, router, http.MethodPost, "/alerts", alert)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "severity must be one of: critical, warning, info" {
+		t.Errorf("unexpected error: %q", body.Error)
+	}
+}
+
+func TestPostAlerts_ValidationInvalidTimestamp(t *testing.T) {
+	router := testRouter()
+	alert := Alert{
+		ID:        "a1",
+		Severity:  "critical",
+		Service:   "api",
+		Group:     "backend",
+		Timestamp: "not-a-date",
+	}
+	rr := makeRequestWithBody(t, router, http.MethodPost, "/alerts", alert)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "timestamp must be a valid ISO 8601 timestamp" {
+		t.Errorf("unexpected error: %q", body.Error)
+	}
+}
+
+func TestPostTest_ValidationApplied(t *testing.T) {
+	router := testRouter()
+	alert := Alert{
+		ID:        "a1",
+		Service:   "api",
+		Group:     "backend",
+		Timestamp: "2026-03-25T14:30:00Z",
+	}
+	rr := makeRequestWithBody(t, router, http.MethodPost, "/test", alert)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+	var body errorResponse
+	json.NewDecoder(rr.Body).Decode(&body)
+	if body.Error != "severity is required" {
+		t.Errorf("expected 'severity is required', got %q", body.Error)
+	}
+}
+
 func TestPostReset(t *testing.T) {
 	routeStore := NewRouteStore()
 	alertStore := NewAlertStore()
