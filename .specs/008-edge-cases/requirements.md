@@ -8,7 +8,7 @@ Set up tests to validate the edge cases below. For each case, derive the expecte
 
 ### Edge Cases
 
-- Ensure that glob matching (leading and trailing) for service names works as expected. For example, a route with `service: "payment-*"` should match an alert with `service: "payment-api"`, and a route with `service: "*-api"` should also match that alert, but a route with `service: "pay*api"` should not.
+- Ensure that glob matching (leading and trailing) for service names works as expected. For example, a route with `service: "payment-*"` should match an alert with `service: "payment-api"`, and a route with `service: "*-api"` should also match that alert, but a route with `service: "pry*api"` should not.
 - Ensure that invalid input (see ./.specs/007-validation.md) is properly rejected with a 400 and appropriate error message.
 - Ensure that an alert that matches multiple routes is routed to the highest priority one; unrouted alerts return null; and matched_routes and evaluation_details counts are correct.
 - Ensure that all multiple label conditions are matched correctly; extra labels on the alert are fine; missing or wrong label values mean no match.
