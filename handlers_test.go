@@ -395,14 +395,302 @@ func TestGetAlert_NotFound(t *testing.T) {
 	}
 }
 
-func TestGetAlerts(t *testing.T) {
+func TestGetAlerts_Empty(t *testing.T) {
 	rr := makeRequest(t, testRouter(), http.MethodGet, "/alerts")
-	assertNotImplemented(t, rr)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp listAlertsResponse
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Total != 0 {
+		t.Errorf("expected total 0, got %d", resp.Total)
+	}
+	if len(resp.Alerts) != 0 {
+		t.Errorf("expected 0 alerts, got %d", len(resp.Alerts))
+	}
 }
 
-func TestGetStats(t *testing.T) {
+func TestGetAlerts_WithAlerts(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{MatchedRoutes: []string{"route-1"}},
+	})
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a2", Severity: "warning", Service: "web"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	rr := makeRequest(t, mux, http.MethodGet, "/alerts")
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp listAlertsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 2 {
+		t.Fatalf("expected total 2, got %d", resp.Total)
+	}
+	if resp.Alerts[0].AlertID != "a1" {
+		t.Errorf("expected first alert a1, got %s", resp.Alerts[0].AlertID)
+	}
+}
+
+func TestGetAlerts_FilterByService(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a2", Severity: "warning", Service: "web"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	rr := makeRequest(t, mux, http.MethodGet, "/alerts?service=api")
+
+	var resp listAlertsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 1 {
+		t.Fatalf("expected total 1, got %d", resp.Total)
+	}
+	if resp.Alerts[0].AlertID != "a1" {
+		t.Errorf("expected alert a1, got %s", resp.Alerts[0].AlertID)
+	}
+}
+
+func TestGetAlerts_FilterBySeverity(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a2", Severity: "warning", Service: "api"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	rr := makeRequest(t, mux, http.MethodGet, "/alerts?severity=warning")
+
+	var resp listAlertsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 1 {
+		t.Fatalf("expected total 1, got %d", resp.Total)
+	}
+	if resp.Alerts[0].AlertID != "a2" {
+		t.Errorf("expected alert a2, got %s", resp.Alerts[0].AlertID)
+	}
+}
+
+func TestGetAlerts_FilterByRouted(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	alertStore.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{
+			RoutedTo:      &RoutedTarget{RouteID: "r1", Target: Target{Type: "slack"}},
+			MatchedRoutes: []string{"r1"},
+		},
+	})
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a2", Severity: "warning", Service: "web"},
+		MatchResult: MatchResult{RoutedTo: nil, MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+
+	// routed=true
+	rr := makeRequest(t, mux, http.MethodGet, "/alerts?routed=true")
+	var resp listAlertsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 routed, got %d", resp.Total)
+	}
+	if resp.Alerts[0].AlertID != "a1" {
+		t.Errorf("expected a1, got %s", resp.Alerts[0].AlertID)
+	}
+
+	// routed=false
+	rr = makeRequest(t, mux, http.MethodGet, "/alerts?routed=false")
+	resp = listAlertsResponse{}
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 unrouted, got %d", resp.Total)
+	}
+	if resp.Alerts[0].AlertID != "a2" {
+		t.Errorf("expected a2, got %s", resp.Alerts[0].AlertID)
+	}
+}
+
+func TestGetAlerts_FilterBySuppressed(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	alertStore.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{
+			RoutedTo:          &RoutedTarget{RouteID: "r1"},
+			Suppressed:        true,
+			SuppressionReason: "within window",
+			MatchedRoutes:     []string{"r1"},
+		},
+	})
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a2", Severity: "warning", Service: "api"},
+		MatchResult: MatchResult{Suppressed: false, MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	rr := makeRequest(t, mux, http.MethodGet, "/alerts?suppressed=true")
+
+	var resp listAlertsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 suppressed, got %d", resp.Total)
+	}
+	if resp.Alerts[0].AlertID != "a1" {
+		t.Errorf("expected a1, got %s", resp.Alerts[0].AlertID)
+	}
+}
+
+func TestGetAlerts_CombinedFilters(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a2", Severity: "critical", Service: "web"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a3", Severity: "warning", Service: "api"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	rr := makeRequest(t, mux, http.MethodGet, "/alerts?service=api&severity=critical")
+
+	var resp listAlertsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 1 {
+		t.Fatalf("expected 1, got %d", resp.Total)
+	}
+	if resp.Alerts[0].AlertID != "a1" {
+		t.Errorf("expected a1, got %s", resp.Alerts[0].AlertID)
+	}
+}
+
+func TestGetAlerts_FilterNoMatch(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	rr := makeRequest(t, mux, http.MethodGet, "/alerts?service=nonexistent")
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp listAlertsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+	if resp.Total != 0 {
+		t.Fatalf("expected 0, got %d", resp.Total)
+	}
+}
+
+func TestGetStats_Empty(t *testing.T) {
 	rr := makeRequest(t, testRouter(), http.MethodGet, "/stats")
-	assertNotImplemented(t, rr)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var resp statsResponse
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.TotalAlertsProcessed != 0 {
+		t.Errorf("expected 0, got %d", resp.TotalAlertsProcessed)
+	}
+}
+
+func TestGetStats_WithData(t *testing.T) {
+	routeStore := NewRouteStore()
+	alertStore := NewAlertStore()
+
+	// Routed alert
+	alertStore.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{
+			RoutedTo:      &RoutedTarget{RouteID: "route-1"},
+			MatchedRoutes: []string{"route-1"},
+		},
+	})
+	// Suppressed alert
+	alertStore.Put(AlertRecord{
+		Alert: Alert{ID: "a2", Severity: "critical", Service: "api"},
+		MatchResult: MatchResult{
+			RoutedTo:          &RoutedTarget{RouteID: "route-1"},
+			Suppressed:        true,
+			SuppressionReason: "within window",
+			MatchedRoutes:     []string{"route-1"},
+		},
+	})
+	// Unrouted alert
+	alertStore.Put(AlertRecord{
+		Alert:       Alert{ID: "a3", Severity: "warning", Service: "web"},
+		MatchResult: MatchResult{RoutedTo: nil, MatchedRoutes: []string{}},
+	})
+
+	mux := newRouter(routeStore, alertStore, stubMatchFunc)
+	rr := makeRequest(t, mux, http.MethodGet, "/stats")
+
+	var resp statsResponse
+	json.NewDecoder(rr.Body).Decode(&resp)
+
+	if resp.TotalAlertsProcessed != 3 {
+		t.Fatalf("expected 3 total, got %d", resp.TotalAlertsProcessed)
+	}
+	if resp.TotalRouted != 1 {
+		t.Errorf("expected 1 routed, got %d", resp.TotalRouted)
+	}
+	if resp.TotalSuppressed != 1 {
+		t.Errorf("expected 1 suppressed, got %d", resp.TotalSuppressed)
+	}
+	if resp.TotalUnrouted != 1 {
+		t.Errorf("expected 1 unrouted, got %d", resp.TotalUnrouted)
+	}
+	if resp.BySeverity["critical"] != 2 {
+		t.Errorf("expected 2 critical, got %d", resp.BySeverity["critical"])
+	}
+	if resp.BySeverity["warning"] != 1 {
+		t.Errorf("expected 1 warning, got %d", resp.BySeverity["warning"])
+	}
+	if resp.ByRoute["route-1"].TotalMatched != 2 {
+		t.Errorf("expected 2 matched for route-1, got %d", resp.ByRoute["route-1"].TotalMatched)
+	}
+	if resp.ByRoute["route-1"].TotalRouted != 1 {
+		t.Errorf("expected 1 routed for route-1, got %d", resp.ByRoute["route-1"].TotalRouted)
+	}
+	if resp.ByRoute["route-1"].TotalSuppressed != 1 {
+		t.Errorf("expected 1 suppressed for route-1, got %d", resp.ByRoute["route-1"].TotalSuppressed)
+	}
+	if resp.ByService["api"] != 2 {
+		t.Errorf("expected 2 for api, got %d", resp.ByService["api"])
+	}
+	if resp.ByService["web"] != 1 {
+		t.Errorf("expected 1 for web, got %d", resp.ByService["web"])
+	}
 }
 
 func TestTestAlert_Matched(t *testing.T) {

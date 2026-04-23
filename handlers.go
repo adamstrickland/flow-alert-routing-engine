@@ -32,6 +32,27 @@ type alertResponse struct {
 	EvaluationDetails EvaluationDetails `json:"evaluation_details"`
 }
 
+type listAlertsResponse struct {
+	Alerts []alertResponse `json:"alerts"`
+	Total  int             `json:"total"`
+}
+
+type routeStatsEntry struct {
+	TotalMatched    int `json:"total_matched"`
+	TotalRouted     int `json:"total_routed"`
+	TotalSuppressed int `json:"total_suppressed"`
+}
+
+type statsResponse struct {
+	TotalAlertsProcessed int                        `json:"total_alerts_processed"`
+	TotalRouted          int                        `json:"total_routed"`
+	TotalSuppressed      int                        `json:"total_suppressed"`
+	TotalUnrouted        int                        `json:"total_unrouted"`
+	BySeverity           map[string]int             `json:"by_severity"`
+	ByRoute              map[string]routeStatsEntry `json:"by_route"`
+	ByService            map[string]int             `json:"by_service"`
+}
+
 func notImplemented(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotImplemented)
@@ -134,6 +155,90 @@ func handleGetAlert(alertStore *AlertStore) http.HandlerFunc {
 			MatchedRoutes:     rec.MatchResult.MatchedRoutes,
 			EvaluationDetails: rec.MatchResult.EvaluationDetails,
 		})
+	}
+}
+
+func handleListAlerts(alertStore *AlertStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		records := alertStore.List()
+		q := r.URL.Query()
+
+		filtered := make([]AlertRecord, 0, len(records))
+		for _, rec := range records {
+			if v := q.Get("service"); v != "" && rec.Alert.Service != v {
+				continue
+			}
+			if v := q.Get("severity"); v != "" && rec.Alert.Severity != v {
+				continue
+			}
+			if v := q.Get("routed"); v != "" {
+				isRouted := len(rec.MatchResult.MatchedRoutes) > 0
+				if (v == "true") != isRouted {
+					continue
+				}
+			}
+			if v := q.Get("suppressed"); v != "" {
+				if (v == "true") != rec.MatchResult.Suppressed {
+					continue
+				}
+			}
+			filtered = append(filtered, rec)
+		}
+
+		alerts := make([]alertResponse, len(filtered))
+		for i, rec := range filtered {
+			alerts[i] = alertResponse{
+				AlertID:           rec.Alert.ID,
+				RoutedTo:          rec.MatchResult.RoutedTo,
+				Suppressed:        rec.MatchResult.Suppressed,
+				SuppressionReason: rec.MatchResult.SuppressionReason,
+				MatchedRoutes:     rec.MatchResult.MatchedRoutes,
+				EvaluationDetails: rec.MatchResult.EvaluationDetails,
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(listAlertsResponse{Alerts: alerts, Total: len(alerts)})
+	}
+}
+
+func handleGetStats(alertStore *AlertStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		records := alertStore.List()
+
+		stats := statsResponse{
+			BySeverity: make(map[string]int),
+			ByRoute:    make(map[string]routeStatsEntry),
+			ByService:  make(map[string]int),
+		}
+		stats.TotalAlertsProcessed = len(records)
+
+		for _, rec := range records {
+			stats.BySeverity[rec.Alert.Severity]++
+			stats.ByService[rec.Alert.Service]++
+
+			for _, routeID := range rec.MatchResult.MatchedRoutes {
+				entry := stats.ByRoute[routeID]
+				entry.TotalMatched++
+				if rec.MatchResult.Suppressed {
+					entry.TotalSuppressed++
+				} else if rec.MatchResult.RoutedTo != nil && rec.MatchResult.RoutedTo.RouteID == routeID {
+					entry.TotalRouted++
+				}
+				stats.ByRoute[routeID] = entry
+			}
+
+			if rec.MatchResult.Suppressed {
+				stats.TotalSuppressed++
+			} else if rec.MatchResult.RoutedTo != nil {
+				stats.TotalRouted++
+			} else {
+				stats.TotalUnrouted++
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(stats)
 	}
 }
 

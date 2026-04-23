@@ -120,6 +120,27 @@ func TestAlertStore_WasRoutedRecently_WrongService(t *testing.T) {
 	}
 }
 
+func TestAlertStore_List_Empty(t *testing.T) {
+	store := NewAlertStore()
+	records := store.List()
+	if len(records) != 0 {
+		t.Fatalf("expected 0, got %d", len(records))
+	}
+}
+
+func TestAlertStore_List_WithRecords(t *testing.T) {
+	store := NewAlertStore()
+	store.Put(AlertRecord{Alert: Alert{ID: "b"}, MatchResult: MatchResult{MatchedRoutes: []string{}}})
+	store.Put(AlertRecord{Alert: Alert{ID: "a"}, MatchResult: MatchResult{MatchedRoutes: []string{}}})
+	records := store.List()
+	if len(records) != 2 {
+		t.Fatalf("expected 2, got %d", len(records))
+	}
+	if records[0].Alert.ID != "a" {
+		t.Errorf("expected sorted by ID, first='a', got %s", records[0].Alert.ID)
+	}
+}
+
 func TestAlertStore_WasRoutedRecently_WrongRouteID(t *testing.T) {
 	store := NewAlertStore()
 	refTime := time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC)

@@ -10,8 +10,8 @@ func newRouter(routeStore *RouteStore, alertStore *AlertStore, matchFn MatchFunc
 	mux.HandleFunc("DELETE /routes/{id}", handleDeleteRoute(routeStore))
 	mux.HandleFunc("POST /alerts", handleCreateAlert(alertStore, routeStore, matchFn))
 	mux.HandleFunc("GET /alerts/{id}", handleGetAlert(alertStore))
-	mux.HandleFunc("GET /alerts", notImplemented)
-	mux.HandleFunc("GET /stats", notImplemented)
+	mux.HandleFunc("GET /alerts", handleListAlerts(alertStore))
+	mux.HandleFunc("GET /stats", handleGetStats(alertStore))
 	mux.HandleFunc("POST /test", handleTestAlert(routeStore, matchFn))
 	mux.HandleFunc("POST /reset", notImplemented)
 

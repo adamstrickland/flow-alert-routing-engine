@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -28,6 +29,20 @@ func (s *AlertStore) Get(id string) (AlertRecord, bool) {
 	defer s.mu.RUnlock()
 	rec, ok := s.alerts[id]
 	return rec, ok
+}
+
+// List returns all alert records sorted by alert ID.
+func (s *AlertStore) List() []AlertRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]AlertRecord, 0, len(s.alerts))
+	for _, rec := range s.alerts {
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Alert.ID < out[j].Alert.ID
+	})
+	return out
 }
 
 // WasRoutedRecently returns true if any stored alert for the given service was
