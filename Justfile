@@ -2,16 +2,18 @@ default:
     @just --list
 
 # Build the Go binary
-build:
+go-build: test
     go build -o flow .
 
 # Build the Docker image
 docker-build:
     docker build -t flow .
 
+build: go-build docker-build
+
 # Run the application locally
-run *ARGS:
-    go run . {{ARGS}}
+run +args='8080': build
+    docker run -p {{args}}:8080 flow
 
 # Run all tests
 test *ARGS:
