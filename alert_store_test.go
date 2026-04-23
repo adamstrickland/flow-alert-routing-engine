@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestAlertStore_PutAndGet(t *testing.T) {
 	store := NewAlertStore()
@@ -46,5 +49,88 @@ func TestAlertStore_PutOverwrite(t *testing.T) {
 	}
 	if !got.MatchResult.Suppressed {
 		t.Fatal("expected suppressed to be true after overwrite")
+	}
+}
+
+func TestAlertStore_WasRoutedRecently_Match(t *testing.T) {
+	store := NewAlertStore()
+	refTime := time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC)
+	store.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Service: "api", Timestamp: "2026-03-25T14:55:00Z"},
+		MatchResult: MatchResult{
+			RoutedTo:   &RoutedTarget{RouteID: "route-1"},
+			Suppressed: false,
+		},
+	})
+	if !store.WasRoutedRecently("api", "route-1", 600, refTime) {
+		t.Fatal("expected true for matching non-suppressed record within window")
+	}
+}
+
+func TestAlertStore_WasRoutedRecently_NoRecords(t *testing.T) {
+	store := NewAlertStore()
+	refTime := time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC)
+	if store.WasRoutedRecently("api", "route-1", 600, refTime) {
+		t.Fatal("expected false when no records exist")
+	}
+}
+
+func TestAlertStore_WasRoutedRecently_OutsideWindow(t *testing.T) {
+	store := NewAlertStore()
+	refTime := time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC)
+	store.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Service: "api", Timestamp: "2026-03-25T14:00:00Z"},
+		MatchResult: MatchResult{
+			RoutedTo:   &RoutedTarget{RouteID: "route-1"},
+			Suppressed: false,
+		},
+	})
+	if store.WasRoutedRecently("api", "route-1", 600, refTime) {
+		t.Fatal("expected false for record outside time window")
+	}
+}
+
+func TestAlertStore_WasRoutedRecently_Suppressed(t *testing.T) {
+	store := NewAlertStore()
+	refTime := time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC)
+	store.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Service: "api", Timestamp: "2026-03-25T14:55:00Z"},
+		MatchResult: MatchResult{
+			RoutedTo:   &RoutedTarget{RouteID: "route-1"},
+			Suppressed: true,
+		},
+	})
+	if store.WasRoutedRecently("api", "route-1", 600, refTime) {
+		t.Fatal("expected false for suppressed record")
+	}
+}
+
+func TestAlertStore_WasRoutedRecently_WrongService(t *testing.T) {
+	store := NewAlertStore()
+	refTime := time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC)
+	store.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Service: "web", Timestamp: "2026-03-25T14:55:00Z"},
+		MatchResult: MatchResult{
+			RoutedTo:   &RoutedTarget{RouteID: "route-1"},
+			Suppressed: false,
+		},
+	})
+	if store.WasRoutedRecently("api", "route-1", 600, refTime) {
+		t.Fatal("expected false when service doesn't match")
+	}
+}
+
+func TestAlertStore_WasRoutedRecently_WrongRouteID(t *testing.T) {
+	store := NewAlertStore()
+	refTime := time.Date(2026, 3, 25, 15, 0, 0, 0, time.UTC)
+	store.Put(AlertRecord{
+		Alert: Alert{ID: "a1", Service: "api", Timestamp: "2026-03-25T14:55:00Z"},
+		MatchResult: MatchResult{
+			RoutedTo:   &RoutedTarget{RouteID: "route-2"},
+			Suppressed: false,
+		},
+	})
+	if store.WasRoutedRecently("api", "route-1", 600, refTime) {
+		t.Fatal("expected false when routeID doesn't match")
 	}
 }

@@ -1,6 +1,9 @@
 package main
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // AlertStore is a concurrency-safe in-memory store for alert records.
 type AlertStore struct {
@@ -25,4 +28,38 @@ func (s *AlertStore) Get(id string) (AlertRecord, bool) {
 	defer s.mu.RUnlock()
 	rec, ok := s.alerts[id]
 	return rec, ok
+}
+
+// WasRoutedRecently returns true if any stored alert for the given service was
+// routed (not suppressed) through the specified route within windowSeconds
+// before refTime.
+func (s *AlertStore) WasRoutedRecently(service, routeID string, windowSeconds int, refTime time.Time) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	windowStart := refTime.Add(-time.Duration(windowSeconds) * time.Second)
+
+	for _, rec := range s.alerts {
+		if rec.Alert.Service != service {
+			continue
+		}
+		if rec.MatchResult.Suppressed {
+			continue
+		}
+		if rec.MatchResult.RoutedTo == nil {
+			continue
+		}
+		if rec.MatchResult.RoutedTo.RouteID != routeID {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339, rec.Alert.Timestamp)
+		if err != nil {
+			continue
+		}
+		// Check ts is in [windowStart, refTime)
+		if !ts.Before(windowStart) && ts.Before(refTime) {
+			return true
+		}
+	}
+	return false
 }
