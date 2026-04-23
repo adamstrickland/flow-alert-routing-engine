@@ -2,12 +2,12 @@ package main
 
 import "net/http"
 
-func newRouter(store *RouteStore) *http.ServeMux {
+func newRouter(routeStore *RouteStore, alertStore *AlertStore, matchFn MatchFunc) *http.ServeMux {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /routes", handleCreateRoute(store))
-	mux.HandleFunc("GET /routes", handleListRoutes(store))
-	mux.HandleFunc("DELETE /routes/{id}", handleDeleteRoute(store))
+	mux.HandleFunc("POST /routes", handleCreateRoute(routeStore))
+	mux.HandleFunc("GET /routes", handleListRoutes(routeStore))
+	mux.HandleFunc("DELETE /routes/{id}", handleDeleteRoute(routeStore))
 	mux.HandleFunc("POST /alerts", notImplemented)
 	mux.HandleFunc("GET /alerts/{id}", notImplemented)
 	mux.HandleFunc("GET /alerts", notImplemented)

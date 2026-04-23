@@ -47,7 +47,7 @@ func assertNotImplemented(t *testing.T, rr *httptest.ResponseRecorder) {
 }
 
 func testRouter() http.Handler {
-	return newRouter(NewRouteStore())
+	return newRouter(NewRouteStore(), NewAlertStore(), stubMatchFunc)
 }
 
 func sampleRoute(id string) Route {
